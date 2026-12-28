@@ -14,6 +14,17 @@ import (
 	"maglev.onebusaway.org/internal/logging"
 )
 
+// logStaticUpdateError logs a static GTFS update failure using the configured
+// GTFS URL. It reads the URL under staticUpdateMutex to avoid a data race with
+// concurrent calls to SetGtfsURL.
+func (manager *Manager) logStaticUpdateError(logger *slog.Logger, err error) {
+	manager.staticUpdateMutex.Lock()
+	source := manager.config.GtfsURL
+	manager.staticUpdateMutex.Unlock()
+	logging.LogError(logger, "Error updating GTFS data", err,
+		slog.String("source", appconf.RedactURL(source)))
+}
+
 // openGtfsDB opens (or creates) the single SQLite database used by the manager.
 // No import work happens here — ReloadStatic imports into the returned client.
 func openGtfsDB(config Config) (*gtfsdb.Client, error) {
@@ -79,8 +90,7 @@ func (manager *Manager) updateStaticGTFS(workerCtx context.Context) { // nolint
 
 				_, err := manager.ReloadStatic(ctx)
 				if err != nil {
-					logging.LogError(logger, "Error updating GTFS data", err,
-						slog.String("source", appconf.RedactURL(manager.config.GtfsURL)))
+					manager.logStaticUpdateError(logger, err)
 				}
 			}()
 		case <-manager.shutdownChan:
